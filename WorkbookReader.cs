@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+internal sealed class WorkbookReader : IDisposable
+{
+    private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private readonly ZipArchive archive;
+    private readonly string[] names, paths;
+    private readonly List<string> strings = new List<string>();
+    private readonly HashSet<int> dates = new HashSet<int>();
+    private readonly bool macEpoch;
+    internal readonly byte[] Package;
+
+    internal WorkbookReader(byte[] package)
+    {
+        Package = package;
+        archive = new ZipArchive(new MemoryStream(package, false), ZipArchiveMode.Read);
+        try
+        {
+            var relations = Load("xl/_rels/workbook.xml.rels").Root.Elements()
+                .Where(link => ((string)link.Attribute("Type") ?? "").EndsWith("/worksheet", StringComparison.Ordinal))
+                .ToDictionary(link => (string)link.Attribute("Id"), link => (string)link.Attribute("Target"));
+            var book = Load("xl/workbook.xml");
+            var properties = book.Root.Element(Main + "workbookPr");
+            macEpoch = properties != null && ((bool?)properties.Attribute("date1904") ?? false);
+            var sheets = book.Descendants(Main + "sheet").Where(sheet =>
+                ((string)sheet.Attribute("state") ?? "visible") == "visible" &&
+                relations.ContainsKey((string)sheet.Attribute(Rel + "id"))).ToArray();
+            if (sheets.Length == 0) throw new NotSupportedException();
+            names = sheets.Select(sheet => (string)sheet.Attribute("name")).ToArray();
+            var origin = new Uri("https://workbook.invalid/xl/workbook.xml");
+            paths = sheets.Select(sheet => Uri.UnescapeDataString(new Uri(origin,
+                relations[(string)sheet.Attribute(Rel + "id")]).AbsolutePath.TrimStart('/'))).ToArray();
+            if (archive.GetEntry("xl/styles.xml") != null)
+            {
+                var root = Load("xl/styles.xml").Root;
+                var customDates = new HashSet<int>(root.Descendants(Main + "numFmt")
+                    .Where(format => Regex.IsMatch(Regex.Replace((string)format.Attribute("formatCode") ?? "",
+                        "\"[^\"]*\"|\\\\.|\\[[^\\]]*\\]", ""), "[ymdhs]", RegexOptions.IgnoreCase))
+                    .Select(format => (int)format.Attribute("numFmtId")));
+                var styles = root.Element(Main + "cellXfs");
+                int number = 0;
+                if (styles != null)
+                    foreach (var style in styles.Elements(Main + "xf"))
+                    {
+                        int format = (int?)style.Attribute("numFmtId") ?? 0;
+                        if ((format >= 14 && format <= 22) || (format >= 45 && format <= 47) || customDates.Contains(format))
+                            dates.Add(number);
+                        number++;
+                    }
+            }
+        }
+        catch { archive.Dispose(); throw; }
+    }
+
+    private XmlReader Read(string path)
+    {
+        var entry = archive.GetEntry(path);
+        if (entry == null) throw new NotSupportedException();
+        return XmlReader.Create(entry.Open(), new XmlReaderSettings {
+            CloseInput = true, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+            MaxCharactersInDocument = 256L * 1024 * 1024
+        });
+    }
+
+    private XDocument Load(string path)
+    {
+        using (var reader = Read(path)) return XDocument.Load(reader);
+    }
+
+    private static string PlainText(XElement element)
+    {
+        return string.Concat(element.Descendants(Main + "t").Where(node => node.Parent.Name != Main + "rPh")
+            .Select(node => node.Value));
+    }
+
+    private void ReadStrings(int last)
+    {
+        if (last < strings.Count) return;
+        using (var reader = Read("xl/sharedStrings.xml"))
+        {
+            int number = 0;
+            while (reader.Read() && strings.Count <= last)
+            {
+                if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "si") continue;
+                if (number++ < strings.Count) continue;
+                using (var item = reader.ReadSubtree()) strings.Add(PlainText(XElement.Load(item)));
+            }
+        }
+        if (strings.Count <= last) throw new NotSupportedException();
+    }
+
+    private static int Column(string address)
+    {
+        int result = 0;
+        foreach (char letter in address)
+        {
+            if (letter < 'A' || letter > 'Z') break;
+            result = result * 26 + letter - 'A' + 1;
+        }
+        if (result == 0) throw new NotSupportedException();
+        return result;
+    }
+
+    internal Reply View(int index, int row, int col)
+    {
+        var cells = new List<object[]>();
+        var shared = new List<object[]>();
+        string extent = null;
+        using (var reader = Read(paths[index]))
+        {
+            while (reader.Read())
+            {
+                if (reader.NodeType != XmlNodeType.Element) continue;
+                if (reader.LocalName == "dimension") extent = reader.GetAttribute("ref");
+                if (reader.LocalName != "row") continue;
+                int number;
+                if (!int.TryParse(reader.GetAttribute("r"), out number)) throw new NotSupportedException();
+                if (number > row + 200) break;
+                if (number <= row) continue;
+                using (var subtree = reader.ReadSubtree())
+                foreach (var field in XElement.Load(subtree).Elements(Main + "c"))
+                {
+                    int column = Column((string)field.Attribute("r") ?? "");
+                    if (column <= col || column > col + 26) continue;
+                    var formula = field.Element(Main + "f");
+                    string type = (string)field.Attribute("t") ?? "n";
+                    string value = (string)field.Element(Main + "v");
+                    if (formula != null)
+                    {
+                        if (formula.Attribute("t") != null) throw new NotSupportedException();
+                        value = "=" + formula.Value;
+                    }
+                    else if (type == "inlineStr") value = PlainText(field);
+                    else if (value == null) continue;
+                    else if (type == "b") value = value == "1" ? "True" : "False";
+                    else if (type == "d") value = value.Replace('T', ' ');
+                    else if (type == "n" && dates.Contains((int?)field.Attribute("s") ?? 0))
+                    {
+                        double serial;
+                        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out serial) ||
+                            serial < 0 || serial >= 2957000) throw new NotSupportedException();
+                        var date = DateTime.FromOADate(serial + (macEpoch ? 1462 : serial < 60 ? 1 : 0));
+                        value = date.ToString(serial < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                    }
+                    var cell = new object[] { number - row - 1, column - col - 1, value, false };
+                    if (type == "s" && formula == null)
+                    {
+                        cell[2] = int.Parse(value, CultureInfo.InvariantCulture);
+                        shared.Add(cell);
+                    }
+                    cells.Add(cell);
+                }
+            }
+        }
+        if (shared.Count > 0)
+        {
+            ReadStrings(shared.Max(cell => (int)cell[2]));
+            foreach (var cell in shared) cell[2] = strings[(int)cell[2]];
+        }
+        return new Reply { names = names, columns = Enumerable.Range(col + 1, 26).Select(CsvFile.Column).ToArray(),
+            cells = cells.ToArray(), extent = extent ?? "当前工作表" };
+    }
+
+    public void Dispose() { archive.Dispose(); }
+}
