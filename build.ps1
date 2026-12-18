@@ -1,19 +1,17 @@
-param([switch]$Verify, [string]$PythonExe = 'python')
+param([switch]$Verify)
 $ErrorActionPreference='Stop'
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $references=foreach($name in 'PresentationCore','PresentationFramework','WindowsBase'){
     '/reference:'+(Join-Path "$framework\WPF" "$name.dll")
 }
 $references+= '/reference:System.Xaml.dll','/reference:System.Xml.Linq.dll',('/reference:'+(Join-Path $framework 'System.IO.Compression.dll'))
-$references+= '/reference:System.Web.Extensions.dll','/reference:System.Data.dll',"/resource:$PSScriptRoot\engine.zip,engine.zip","/resource:$PSScriptRoot\engine.py,engine.py"
-if (!(Test-Path "$PSScriptRoot\engine.zip")) {
-    & $PythonExe "$PSScriptRoot\bundle.py"
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-}
+& "$PSScriptRoot\restore.ps1"
+$references+='/reference:System.Data.dll','/reference:System.Drawing.dll',"/resource:$PSScriptRoot\obj\managed.zip,managed.zip"
+$references+="/reference:PdfEngine=$PSScriptRoot\obj\PdfSharp-gdi.dll"
 $sources=@("$PSScriptRoot\WordFile.cs","$PSScriptRoot\Editor.cs","$PSScriptRoot\Engine.cs","$PSScriptRoot\Office.cs")
 $sources+="$PSScriptRoot\ContinuousPdf.cs"
 $sources+="$PSScriptRoot\CsvFile.cs"
-$sources+="$PSScriptRoot\PdfReader.cs"
+$sources+="$PSScriptRoot\PdfReader.cs","$PSScriptRoot\PdfNotes.cs","$PSScriptRoot\WorkbookEditor.cs","$PSScriptRoot\LegacyText.cs"
 $references+="/reference:$framework\System.Runtime.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll"
 foreach ($namespace in 'Foundation','Data','Storage','Graphics') {
     $references+="/reference:$env:WINDIR\System32\WinMetadata\Windows.$namespace.winmd"

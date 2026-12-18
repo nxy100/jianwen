@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
-internal sealed class WorkbookReader : IDisposable
+internal sealed partial class WorkbookReader : IDisposable
 {
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -17,7 +17,9 @@ internal sealed class WorkbookReader : IDisposable
     private readonly List<string> strings = new List<string>();
     private readonly HashSet<int> dates = new HashSet<int>();
     private readonly bool macEpoch;
-    internal readonly byte[] Package;
+    private readonly byte[] Package;
+    private readonly HashSet<int> textStyles = new HashSet<int>();
+    private readonly HashSet<int> unlocked = new HashSet<int>();
 
     internal WorkbookReader(byte[] package)
     {
@@ -34,7 +36,7 @@ internal sealed class WorkbookReader : IDisposable
             var sheets = book.Descendants(Main + "sheet").Where(sheet =>
                 ((string)sheet.Attribute("state") ?? "visible") == "visible" &&
                 relations.ContainsKey((string)sheet.Attribute(Rel + "id"))).ToArray();
-            if (sheets.Length == 0) throw new NotSupportedException();
+            if (sheets.Length == 0) throw new NotSupportedException("工作簿没有可显示的工作表。");
             names = sheets.Select(sheet => (string)sheet.Attribute("name")).ToArray();
             var origin = new Uri("https://workbook.invalid/xl/workbook.xml");
             paths = sheets.Select(sheet => Uri.UnescapeDataString(new Uri(origin,
@@ -54,6 +56,9 @@ internal sealed class WorkbookReader : IDisposable
                         int format = (int?)style.Attribute("numFmtId") ?? 0;
                         if ((format >= 14 && format <= 22) || (format >= 45 && format <= 47) || customDates.Contains(format))
                             dates.Add(number);
+                        if (format == 49) textStyles.Add(number);
+                        var protection = style.Element(Main + "protection");
+                        if (protection != null && !((bool?)protection.Attribute("locked") ?? true)) unlocked.Add(number);
                         number++;
                     }
             }
@@ -112,6 +117,8 @@ internal sealed class WorkbookReader : IDisposable
 
     internal Reply View(int index, int row, int col)
     {
+        currentSheet=index;
+        pageStyles.Clear();
         var cells = new List<object[]>();
         var shared = new List<object[]>();
         string extent = null;
@@ -131,13 +138,13 @@ internal sealed class WorkbookReader : IDisposable
                 {
                     int column = Column((string)field.Attribute("r") ?? "");
                     if (column <= col || column > col + 26) continue;
+                    pageStyles[(number-1)*16384+column-1]=(int?)field.Attribute("s")??0;
                     var formula = field.Element(Main + "f");
                     string type = (string)field.Attribute("t") ?? "n";
                     string value = (string)field.Element(Main + "v");
                     if (formula != null)
                     {
-                        if (formula.Attribute("t") != null) throw new NotSupportedException();
-                        value = "=" + formula.Value;
+                        value = formula.Value.Length > 0 ? "=" + formula.Value : value ?? "〔共享公式〕";
                     }
                     else if (type == "inlineStr") value = PlainText(field);
                     else if (value == null) continue;
@@ -146,12 +153,14 @@ internal sealed class WorkbookReader : IDisposable
                     else if (type == "n" && dates.Contains((int?)field.Attribute("s") ?? 0))
                     {
                         double serial;
-                        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out serial) ||
-                            serial < 0 || serial >= 2957000) throw new NotSupportedException();
-                        var date = DateTime.FromOADate(serial + (macEpoch ? 1462 : serial < 60 ? 1 : 0));
-                        value = date.ToString(serial < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out serial) &&
+                            serial >= 0 && serial < 2957000)
+                        {
+                            var date = DateTime.FromOADate(serial + (macEpoch ? 1462 : serial < 60 ? 1 : 0));
+                            value = date.ToString(serial < 1 ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                        }
                     }
-                    var cell = new object[] { number - row - 1, column - col - 1, value, false };
+                    var cell = new object[] { number - row - 1, column - col - 1, value, SpecialFormula(formula) };
                     if (type == "s" && formula == null)
                     {
                         cell[2] = int.Parse(value, CultureInfo.InvariantCulture);
@@ -167,7 +176,7 @@ internal sealed class WorkbookReader : IDisposable
             foreach (var cell in shared) cell[2] = strings[(int)cell[2]];
         }
         return new Reply { names = names, columns = Enumerable.Range(col + 1, 26).Select(CsvFile.Column).ToArray(),
-            cells = cells.ToArray(), extent = extent ?? "当前工作表" };
+            cells = Overlay(index, row, col, cells), extent = Expanded(index, extent) ?? "当前工作表" };
     }
 
     public void Dispose() { archive.Dispose(); }

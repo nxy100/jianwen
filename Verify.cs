@@ -318,9 +318,67 @@ internal static class Verify
         Console.WriteLine("PASS external DOCX, native paragraph editing, table cells, formatting, intact header and picture, Save As, repeated save and new DOCX.");
     }
 
+    private static void MeasureEdits(string folder)
+    {
+        ManagedDependencies.Register();
+        foreach (var name in new[] { "账目.xlsx", "large.xlsx", "阅读.pdf", "rotation.pdf", "check-edit.xlsx" })
+        {
+            var path=Path.Combine(folder,name);
+            if (!File.Exists(path)) continue;
+            Console.WriteLine(name);
+            using (var engine=Engine.Open(path,false))
+            {
+                bool pdf=name.EndsWith(".pdf");
+                int column=name=="large.xlsx"?3:2;
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                if(pdf) engine.AddText(0,60,90,"已确认");
+                else engine.EditCell(0,2,column,"41");
+                Console.WriteLine("first edit {0:F2}ms",timer.Elapsed.TotalMilliseconds);
+                if(pdf)
+                {
+                    for(int i=1;i<engine.First.sizes.Length && i<4;i++) engine.AddText(i,60,90,"已确认");
+                    engine.AddText(0,10,20,"撤销");
+                    bool more;
+                    Expect(engine.UndoText(out more)==0 && more,"undo note");
+                }
+                if(name=="check-edit.xlsx")
+                {
+                    engine.EditCell(0,1,1,"修改");
+                    engine.EditCell(0,5,3,"0012");
+                    engine.EditCell(0,8,2,"=SUM(A2:B2)");
+                    engine.EditCell(0,9,3,"TRUE");
+                    engine.EditCell(0,12,27,"中文");
+                    bool rejected=false;
+                    try {engine.EditCell(0,4,2,"bad");} catch(InvalidDataException){rejected=true;}
+                    Expect(rejected,"merged cell");
+                    engine.Sheet(1,0,0);
+                    rejected=false;
+                    try {engine.EditCell(1,1,1,"bad");} catch(InvalidDataException){rejected=true;}
+                    Expect(rejected,"sheet protection");
+                    engine.EditCell(1,1,2,"允许");
+                    Expect(engine.Sheet(0,0,26).cells.Any(c=>(string)c[2]=="中文"),"pending changes");
+                }
+                string target=Path.Combine(folder,"test-"+name);
+                engine.Save(target);
+                engine.Save(target);
+                using(var check=Engine.Open(target,false))
+                {
+                    if(pdf)Expect(check.Render(0,1)!=null,"reopen PDF");
+                    else Expect(check.First.cells.Any(c=>(int)c[0]==1 && (int)c[1]==column-1 && (string)c[2]=="41"),"reopen workbook");
+                }
+            }
+        }
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {
+        if(args.Length==2 && args[1]=="--edits")
+        {
+            try { MeasureEdits(args[0]); }
+            catch(Exception e) { Console.Error.WriteLine(e);Environment.ExitCode=1; }
+            return;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var editor = Program.CreateWindow(args.Length == 2 ? args[1] : null);
         if (args.Length == 2)

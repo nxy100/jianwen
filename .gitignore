@@ -23,3 +23,5 @@ __pycache__/
 *.ppt
 *.pptx
 *.pdf
+/obj/
+*.nupkg

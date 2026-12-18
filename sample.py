@@ -56,3 +56,36 @@ with pymupdf.open() as pdf:
         page = pdf.new_page(width=595, height=842)
         page.insert_text((50, 75), text, fontsize=20, fontname="china-s")
     pdf.save(folder / "阅读.pdf")
+
+# Extra fixtures for the native XLSX/PDF editors.
+from openpyxl.styles import Protection, Font
+from openpyxl.drawing.image import Image as ExcelImage
+
+book = Workbook()
+sheet = book.active
+sheet["A1"] = "初始"
+sheet["A1"].font = Font(bold=True)
+sheet["A2"] = 2
+sheet["B2"] = 15
+sheet["B2"].number_format = "#,##0"
+sheet["C2"] = "=SUM(A2:B2)"
+sheet["A4"] = "合并"
+sheet.merge_cells("A4:C4")
+sheet["C5"].number_format = "@"
+sheet.add_image(ExcelImage(str(picture)), "G5")
+protected = book.create_sheet("受保护")
+protected["A1"] = "禁止"
+protected.protection.sheet = True
+protected["B1"].protection = Protection(locked=False)
+hidden = book.create_sheet("隐藏")
+hidden.sheet_state = "hidden"
+hidden["D9"] = "abc"
+book.save(folder / "check-edit.xlsx")
+
+with pymupdf.open() as pdf:
+    for angle in (0, 90, 180, 270):
+        page = pdf.new_page(width=595, height=842)
+        page.insert_text((60, 40), "sample " + str(angle))
+        page.set_cropbox(pymupdf.Rect(12, 17, 561, 810))
+        page.set_rotation(angle)
+    pdf.save(folder / "rotation.pdf", garbage=4, deflate=True, use_objstms=1)

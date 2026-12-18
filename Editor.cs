@@ -68,7 +68,7 @@ internal sealed partial class EditorWindow
         Window.AddHandler(DragDrop.PreviewDropEvent, new DragEventHandler(FileDrag), true);
         Window.PreviewDragLeave += delegate { Find<Border>("DropHint").Visibility = Visibility.Collapsed; };
         Window.Closing += (sender, args) => { if (!MayClose()) args.Cancel = true; };
-        Window.Closed += delegate { feedback.Stop(); pdf = false; if (engine != null) engine.Dispose(); Engine.Cleanup(); };
+        Window.Closed += delegate { feedback.Stop(); pdf = false; if (engine != null) engine.Dispose(); };
         SetupWordTools();
         foreach (var command in new[] { EditingCommands.ToggleBullets, EditingCommands.ToggleNumbering })
             TextArea.CommandBindings.Add(new CommandBinding(command, (sender, args) => { args.Handled = true; },
@@ -199,7 +199,7 @@ internal sealed partial class EditorWindow
             source.Read(header, 0, header.Length);
             string signature = System.Text.Encoding.ASCII.GetString(header);
             if (signature.StartsWith("PK")) return WordFile.Open(path);
-            if (header[0] == 0xD0 && header[1] == 0xCF) return WordFile.Import(Engine.ReadLegacy(path));
+            if (header[0] == 0xD0 && header[1] == 0xCF) return WordFile.Import(OfficeStorage.WordText(path));
             if (signature.StartsWith(@"{\rtf"))
             {
                 if (System.Threading.Thread.CurrentThread.GetApartmentState() != System.Threading.ApartmentState.STA) return null;
@@ -210,8 +210,7 @@ internal sealed partial class EditorWindow
                 return WordFile.Import(new TextRange(flow.ContentStart, flow.ContentEnd).Text);
             }
         }
-        using (var reader = new Engine())
-            return WordFile.Import(reader.Call(new { op = "importDoc", path = Path.GetFullPath(path) }).text);
+        return WordFile.Import(LegacyText.Read(path));
     }
 
     private bool Save(bool saveAs)
@@ -413,6 +412,8 @@ internal sealed partial class EditorWindow
 
 internal static class Program
 {
+    static Program() { ManagedDependencies.Register(); }
+
     [STAThread]
     public static void Main(string[] args)
     {

@@ -1,3 +1,6 @@
+# Optional test tools only. The Windows build and application do not use Python.
 openpyxl==3.1.5
 et_xmlfile==2.0.0
 PyMuPDF==1.28.2
+python-docx
+Pillow

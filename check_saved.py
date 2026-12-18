@@ -21,3 +21,35 @@ with ZipFile(original) as before, ZipFile(edited) as after:
             assert before.read(entry) == after.read(entry), entry
 assert Document(folder / "新建文档.docx").paragraphs[0].text == "用简文新建的 Word 文档。"
 print("PASS independent python-docx reader and byte comparison of unchanged parts.")
+
+import openpyxl
+import pymupdf
+
+book = openpyxl.load_workbook(folder / "test-check-edit.xlsx")
+sheet = book.active
+assert sheet["A1"].value == "修改" and sheet["A1"].font.bold
+assert sheet["C2"].value == "=SUM(A2:B2)" and sheet["B2"].number_format == "#,##0"
+assert sheet["B2"].value == 41 and sheet["B8"].value == "=SUM(A2:B2)"
+assert sheet["C5"].value == "0012" and sheet["C9"].value is True
+assert sheet["AA12"].value == "中文" and len(sheet._images) == 1
+assert "A4:C4" in sheet.merged_cells and sheet["A4"].value == "合并"
+assert book.worksheets[1]["B1"].value == "允许" and book.worksheets[1]["A1"].value == "禁止"
+assert book.worksheets[2].sheet_state == "hidden" and book.worksheets[2]["D9"].value == "abc"
+with ZipFile(folder / "check-edit.xlsx") as before, ZipFile(folder / "test-check-edit.xlsx") as after:
+    for entry in before.namelist():
+        if entry not in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/workbook.xml"):
+            assert before.read(entry) == after.read(entry), entry
+print("PASS formulas, text cells, styles, merged cells, protection, images and hidden sheets")
+
+for name in ("阅读.pdf", "rotation.pdf"):
+    with pymupdf.open(folder / name) as before, pymupdf.open(folder / ("test-" + name)) as after:
+        assert len(before) == len(after)
+        for old, page in zip(before, after):
+            assert old.rotation == page.rotation and old.rect == page.rect
+            assert old.get_text().strip() in page.get_text()
+            assert "撤销" not in page.get_text()
+            boxes = page.search_for("已确认")
+            assert len(boxes) == 1
+            position = boxes[0] * page.rotation_matrix
+            assert abs(position.x0 - 60) < 2 and abs(position.y0 - 90) < 6, position
+print("PASS PDF text, undo, repeated saves, crop boxes and four page rotations")

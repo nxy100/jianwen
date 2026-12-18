@@ -5,7 +5,7 @@ using System.Threading;
 using Windows.Data.Pdf;
 using Windows.Storage.Streams;
 
-internal sealed class PdfReader : IDisposable
+internal sealed partial class PdfReader : IDisposable
 {
     private readonly IRandomAccessStream source;
     private readonly FileStream stream;

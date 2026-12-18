@@ -48,9 +48,10 @@ internal sealed partial class EditorWindow
         bind("Larger", () => LayoutPages(zoom + .25));
         bind("Smaller", () => LayoutPages(zoom - .25));
         bind("UndoNote", delegate {
-            var result = engine.Call(new { op = "undo" });
+            bool more;
+            int page = engine.UndoText(out more);
             MarkChanged();
-            RefreshEditedPage(result.index, result.undo);
+            RefreshEditedPage(page, more);
         });
     }
 
@@ -72,7 +73,7 @@ internal sealed partial class EditorWindow
     {
         var input = Find<TextBox>("Note");
         if (String.IsNullOrWhiteSpace(input.Text)) { input.Focus(); return; }
-        engine.Call(new { op = "change", index = page, x, y, value = input.Text });
+        engine.AddText(page, x, y, input.Text);
         MarkChanged();
         input.Clear();
         RefreshEditedPage(page, true);
@@ -91,8 +92,7 @@ internal sealed partial class EditorWindow
         if (value == priorValue) return;
         args.Cancel = true;
         TryOffice(delegate {
-            if (engine.Csv != null) engine.Csv.Change(rowStart + row, colStart + col, value);
-            else engine.Call(new { op = "change", index, row = rowStart + row + 1, col = colStart + col + 1, value });
+            engine.EditCell(index, rowStart+row+1, colStart+col+1, value);
             args.Cancel = false;
             MarkChanged();
         });

@@ -15,21 +15,23 @@ Windows 桌面文档阅读器和基础编辑器。使用时只需复制 `Jianwen
 
 PPTX 通过 WPF 绘制当前可见页面及附近内容，支持常用文字、图片、形状、表格和部分基础图表。旧版 PPT 优先呈现正文和常见图形。复杂母版、SmartArt、矢量图片、图表和特殊字体可能与原稿有差异，动画、视频和宏不会播放或执行。旧版 DOC 主要导入正文，保存为 DOCX 时不能还原原排版。
 
-程序按需解包内置组件到临时目录。普通浏览优先使用 C#、WPF 和 Windows PDF 接口。部分旧版 Word 文档会用到内置 antiword，编辑 Excel、PDF 或读取部分特殊格式时会调用内置 Python。关闭程序时会清理该次运行的临时目录。
+## 文件读写
+
+简文使用 C#、WPF 和 Windows PDF 接口。运行和构建都不需要 Python 或 Java，测试工具中的 Python 脚本只用于独立校验。程序不启动文档转换子进程。
+
+- XLSX 读取时只加载当前区域。保存时以原始工作簿为基础合并单元格改动，要求 Excel 打开时重新计算公式。共享公式、数组公式、受保护的锁定单元格和合并区域的从属单元格不可直接编辑。
+- PDF 文字在窗口内预览，保存时用内嵌的 PDFsharp-GDI 写入文本并嵌入字体子集。添加中文需要 Windows 中可用的等线、黑体、楷体或仿宋等 TrueType 字体。已签名、加密或限制修改的文件不能通过此功能改写。未编辑的 PDF 另存时直接复制字节。
+- 旧版 DOC 使用系统复合文档接口和 C# 解析。少数使用快速保存、加密或损坏的旧文档可能无法导入。HTML 和 RTF 伪装为 DOC 的文件会按内容识别。
 
 ## 从源码构建
 
-以下依赖仅供开发者编译使用。
-
-在 64 位 Windows 10 或 11 上使用 PowerShell，准备 .NET Framework 4.8、64 位 CPython 3.10 和带 antiword 的 Git for Windows。将 `git` 加入 PATH。
+使用 64 位 Windows 10 或 11、.NET Framework 4.8 和 PowerShell。在项目目录运行以下命令。
 
 ```powershell
-py -3.10 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\build.ps1 -PythonExe .\.venv\Scripts\python.exe
+.\build.ps1
 ```
 
-输出为 `Jianwen.exe`。界面和快捷键在 `Editor.xaml`、`Editor.cs`。演示文稿的解析和绘制在 `SlideReader.cs`、`LegacySlides.cs` 和 `SlideDrawing.cs`，旧版 Office 文件通过 `OfficeStorage.cs` 读取。更换 Python 依赖后移除本地 `engine.zip` 再构建。
+首次构建从 NuGet 恢复 `packages.lock.txt` 中固定的依赖并校验 SHA-256。缓存保存在 `obj/`。输出的 `Jianwen.exe` 内嵌所需的托管程序集及其许可信息，只需复制这个文件。
 
 ## 本地验证
 
@@ -38,10 +40,12 @@ py -3.10 -m venv .venv
 还需要从 Apache POI 的 [document](https://github.com/apache/poi/tree/trunk/test-data/document) 和 [slideshow](https://github.com/apache/poi/tree/trunk/test-data/slideshow) 测试资料中取出 `Word6.doc`、`Word95.doc`、`simple.doc`、`basic_test_ppt_file.ppt` 和 `shapes.pptx`。将它们放在 `verify` 中，并将 `basic_test_ppt_file.ppt` 命名为 `basic.ppt`。
 
 ```powershell
+py -3.10 -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
-& $python -m pip install python-docx Pillow
+& $python -m pip install -r requirements.txt
 & $python .\sample.py .\verify
-.\build.ps1 -Verify -PythonExe $python
+.\build.ps1 -Verify
 .\VerifyJianwen.exe (Resolve-Path .\verify).Path
+.\VerifyJianwen.exe (Resolve-Path .\verify).Path --edits
 & $python .\check_saved.py .\verify
 ```

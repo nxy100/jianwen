@@ -114,14 +114,7 @@ internal sealed partial class EditorWindow
                 {
                     var bitmap = await Task.Run(() => {
                         if (isSlide) return reader.DrawSlide(next.Key, scale);
-                        var data = reader.Render(next.Key, scale);
-                        if (data == null) return null;
-                        using (var buffer = new MemoryStream(data))
-                        {
-                            var frame = BitmapFrame.Create(buffer, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                            frame.Freeze();
-                            return frame;
-                        }
+                        return reader.Render(next.Key, scale);
                     });
                     if (next.Value.Parent == pages)
                     {
