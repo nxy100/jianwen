@@ -1,6 +1,6 @@
 # 简文 Jianwen
 
-Windows 桌面文档阅读器和基础编辑器。使用时只需复制 `Jianwen.exe`，无需单独安装 Java、Python 或 Office。可以把文件拖进窗口，也可以用 `Ctrl+O` 打开。
+Windows 桌面文档阅读器和基础编辑器。[下载简文 v2.0.0 单文件版](https://github.com/nxy100/jianwen/releases/download/v2.0.0/Jianwen2.0.exe)，双击 `Jianwen2.0.exe` 即可启动，无需单独安装 Java、Python 或 Office。可以把文件拖进窗口，也可以用 `Ctrl+O` 打开。
 
 | 文件 | 支持的操作 |
 | --- | --- |

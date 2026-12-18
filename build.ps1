@@ -8,7 +8,7 @@ $references+= '/reference:System.Xaml.dll','/reference:System.Xml.Linq.dll',('/r
 & "$PSScriptRoot\restore.ps1"
 $references+='/reference:System.Data.dll','/reference:System.Drawing.dll',"/resource:$PSScriptRoot\obj\managed.zip,managed.zip"
 $references+="/reference:PdfEngine=$PSScriptRoot\obj\PdfSharp-gdi.dll"
-$sources=@("$PSScriptRoot\WordFile.cs","$PSScriptRoot\Editor.cs","$PSScriptRoot\Engine.cs","$PSScriptRoot\Office.cs")
+$sources=@("$PSScriptRoot\Version.cs","$PSScriptRoot\WordFile.cs","$PSScriptRoot\Editor.cs","$PSScriptRoot\Engine.cs","$PSScriptRoot\Office.cs")
 $sources+="$PSScriptRoot\ContinuousPdf.cs","$PSScriptRoot\WordCompatibility.cs","$PSScriptRoot\SheetFormats.cs","$PSScriptRoot\SheetObjects.cs"
 $references+="/reference:$PSScriptRoot\obj\ExcelDataReader.dll"
 $sources+="$PSScriptRoot\CsvFile.cs","$PSScriptRoot\LegacyWorkbook.cs"

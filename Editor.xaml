@@ -47,7 +47,7 @@
                RenderOptions.BitmapScalingMode="HighQuality"/>
         <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
           <TextBlock x:Name="FileTitle" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"/>
-          <TextBlock Text="简文  ·  Word / Excel / PDF / PPT" FontSize="11" Foreground="#586B82" Margin="0,2,0,0"/>
+          <TextBlock x:Name="AppCaption" FontSize="11" Foreground="#586B82" Margin="0,2,0,0"/>
         </StackPanel>
       </DockPanel>
     </Border>

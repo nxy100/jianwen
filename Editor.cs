@@ -43,6 +43,7 @@ internal sealed partial class EditorWindow
         }
         TextArea = Find<RichTextBox>("Editor");
         TextArea.PreviewTextInput += ReplaceStyledRun;
+        Find<TextBlock>("AppCaption").Text = "简文 v" + JianwenVersion.Number + "  ·  Word / Excel / PDF / PPT";
         title = Find<TextBlock>("FileTitle");status = Find<TextBlock>("Status");count = Find<TextBlock>("Count");
         findBar = Find<Border>("FindBar");findInput = Find<TextBox>("FindInput");findResult = Find<TextBlock>("FindResult");
         feedback = new DispatcherTimer(DispatcherPriority.Background, Window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(220) };
