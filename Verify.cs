@@ -108,8 +108,18 @@ internal static class Verify
         var marked = notes.Inlines.OfType<Run>().Single(run => run.Text == "待审阅");
         Expect(marked.FontWeight == FontWeights.Bold, "original bold run appears in editor");
         Expect(blocks.OfType<Paragraph>().Any(p => p.Inlines.OfType<InlineUIContainer>().Any(o => o.Child is Image)), "embedded picture is shown");
+        editor.TextArea.Focus();
         editor.TextArea.Selection.Select(marked.ContentStart, marked.ContentEnd);
-        editor.TextArea.Selection.Text = "已审阅";
+        TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, editor.TextArea, "已审阅"));
+        await editor.Window.Dispatcher.InvokeAsync(delegate { }, DispatcherPriority.ApplicationIdle);
+        var editedRuns = notes.Inlines.OfType<Run>().ToArray();
+        Expect(editedRuns.Any(r => r.Text == "已审阅" && r.FontWeight == FontWeights.Bold),
+            "typing over selected bold text preserves its weight: " +
+            string.Join(", ", editedRuns.Select(r => r.Text + "/" + r.FontWeight)));
+        Expect(editor.TextArea.Undo() && notes.Inlines.OfType<Run>().Any(r => r.Text == "待审阅" &&
+            r.FontWeight == FontWeights.Bold), "undo styled replacement");
+        Expect(editor.TextArea.Redo() && notes.Inlines.OfType<Run>().Any(r => r.Text == "已审阅" &&
+            r.FontWeight == FontWeights.Bold), "redo styled replacement");
         var table = blocks.OfType<Table>().Single();
         var cell = (Paragraph)table.RowGroups[0].Rows[1].Cells[1].Blocks.FirstBlock;
         var cellText = new TextRange(cell.ContentStart, cell.ContentEnd);
@@ -129,7 +139,9 @@ internal static class Verify
         Expect(paragraphs.Length == blocks.OfType<Paragraph>().Count() + 1, "Enter creates a native Word paragraph");
         Expect(latest.Descendants(W + "t").Any(t => t.Value == "周五上午"), "table edit reaches the saved XML");
         var change = latest.Descendants(W + "t").Single(t => t.Value == "已审阅");
-        Expect(change.Parent.Element(W + "rPr").Element(W + "b") != null, "bold survives a text edit");
+        var bold = change.Parent.Element(W + "rPr").Element(W + "b");
+        Expect(bold != null && new[] { null, "1", "on", "true" }.Contains((string)bold.Attribute(W + "val")),
+            "bold survives a text edit");
         Expect(editor.Open(edited, false), "saved document reopens");
         Expect(editor.TextArea.Document.Blocks.OfType<Paragraph>().Any(p =>
             new TextRange(p.ContentStart, p.ContentEnd).Text.Contains("补充说明")), "new text appears after reopening");

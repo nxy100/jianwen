@@ -42,6 +42,7 @@ internal sealed partial class EditorWindow
             Find<Image>("AppLogo").Source = decoder.Frames.Last();
         }
         TextArea = Find<RichTextBox>("Editor");
+        TextArea.PreviewTextInput += ReplaceStyledRun;
         title = Find<TextBlock>("FileTitle");status = Find<TextBlock>("Status");count = Find<TextBlock>("Count");
         findBar = Find<Border>("FindBar");findInput = Find<TextBox>("FindInput");findResult = Find<TextBlock>("FindResult");
         feedback = new DispatcherTimer(DispatcherPriority.Background, Window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(220) };
@@ -79,6 +80,24 @@ internal sealed partial class EditorWindow
         });
         SetupOffice();
         SetFile(WordFile.Create());
+    }
+
+    private void ReplaceStyledRun(object sender, TextCompositionEventArgs e)
+    {
+        // WPF otherwise inherits the preceding run's style when replacing an entire run.
+        var selection = TextArea.Selection;
+        if (TextArea.IsReadOnly || selection.IsEmpty || string.IsNullOrEmpty(e.Text) ||
+            e.Text.Any(char.IsControl) || selection.Start.Paragraph == null ||
+            selection.Start.Paragraph != selection.End.Paragraph) return;
+        var run = selection.Start.Paragraph.Inlines.OfType<Run>().FirstOrDefault(r =>
+            selection.Contains(r.ContentStart) && selection.Contains(r.ContentEnd) && r.Text == selection.Text);
+        if (run == null) return;
+        using (TextArea.DeclareChangeBlock())
+        {
+            run.Text = e.Text;
+            TextArea.CaretPosition = run.ContentEnd;
+        }
+        e.Handled = true;
     }
 
     private void SetupWordTools()
