@@ -27,7 +27,6 @@ internal sealed class Engine : IDisposable
     private PdfReader pdf;
     private WorkbookReader workbook;
     private SlideReader deck;
-    internal System.Windows.Media.Imaging.BitmapSource Cover { get { return deck == null ? null : deck.Preview; } }
     internal Reply First { get; private set; }
     internal DateTime LastWrite { get; private set; }
     private bool disposed;
@@ -46,7 +45,7 @@ internal sealed class Engine : IDisposable
             case ".pdf": result = OpenPdf(path, preload); break;
             case ".xlsx": result = OpenWorkbook(path); break;
             case ".ppt":
-            case ".pptx": result = new Engine(new SlideReader(folder, path)); break;
+            case ".pptx": result = new Engine(new SlideReader(path)); break;
             default: throw new NotSupportedException();
         }
         result.LastWrite = stamp;
@@ -152,6 +151,12 @@ internal sealed class Engine : IDisposable
 
     internal static string ReadLegacy(string path)
     {
+        try
+        {
+            string body = OfficeStorage.WordText(path);
+            if (!string.IsNullOrWhiteSpace(body) && !body.Contains("\uFFFD")) return body;
+        }
+        catch (InvalidDataException) { } // Some fast-saved files require the bundled converter.
         string legacy = Path.Combine(folder, "legacy");
         Directory.CreateDirectory(legacy);
         if (!File.Exists(Path.Combine(legacy, "UTF-8.txt")))
@@ -184,9 +189,7 @@ internal sealed class Engine : IDisposable
                     if (text.Length > 0 && !text.Contains("\uFFFD")) return text;
                 }
             }
-            string fallback = SlideReader.ReadWord(folder, copy);
-            if (string.IsNullOrWhiteSpace(fallback)) throw new InvalidDataException("无法提取 Word 正文。");
-            return fallback;
+            throw new InvalidDataException("无法提取 Word 正文，请检查文件是否损坏或加密。");
         }
         finally { File.Delete(copy); }
     }
@@ -242,12 +245,16 @@ internal sealed class Engine : IDisposable
         finally { if (File.Exists(copy)) File.Delete(copy); }
     }
 
+    internal System.Windows.Media.ImageSource DrawSlide(int index, double zoom)
+    {
+        lock (channel) return disposed ? null : deck.Draw(index, zoom);
+    }
+
     internal byte[] Render(int index, double zoom)
     {
         lock (channel)
         {
             if (disposed) return null;
-            if (deck != null) return deck.Render(index, zoom);
             if (pdf != null)
             {
                 try { return pdf.Render(index, zoom); }

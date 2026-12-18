@@ -68,8 +68,9 @@ internal sealed partial class EditorWindow
     private void RefreshPages()
     {
         double top = scroll.VerticalOffset - pages.Margin.Top;
-        int first = Math.Max(0, PageAt(top) - 1);
-        int last = Math.Min(offsets.Length - 1, PageAt(top + scroll.ViewportHeight) + 1);
+        double ahead = Math.Max(90,scroll.ViewportHeight * .32);
+        int first = PageAt(top - ahead);
+        int last = PageAt(top + scroll.ViewportHeight + ahead);
         index = PageAt(top + scroll.ViewportHeight / 2);
         Find<TextBlock>("PageNumber").Text = (index + 1) + " / " + offsets.Length;
         foreach (int old in visiblePages.Keys.ToArray())
@@ -83,8 +84,6 @@ internal sealed partial class EditorWindow
                 Background = Brushes.White };
             Canvas.SetLeft(panel, (pages.Width - panel.Width) / 2);
             Canvas.SetTop(panel, offsets[number]);
-            if (number == 0 && slides && engine.Cover != null)
-                panel.Background = new ImageBrush(engine.Cover) { Stretch = Stretch.Uniform };
             panel.MouseLeftButtonDown += (sender, args) => {
                 if (reading || slides || !(panel.Child is Image)) return;
                 var point = args.GetPosition(panel);
@@ -110,9 +109,11 @@ internal sealed partial class EditorWindow
                 if (next.Value == null) return;
                 Engine reader = engine;
                 double scale = zoom;
+                bool isSlide = slides;
                 try
                 {
                     var bitmap = await Task.Run(() => {
+                        if (isSlide) return reader.DrawSlide(next.Key, scale);
                         var data = reader.Render(next.Key, scale);
                         if (data == null) return null;
                         using (var buffer = new MemoryStream(data))

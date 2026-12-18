@@ -262,6 +262,26 @@ internal static class Verify
         Console.WriteLine("PASS PDF");
         foreach (var name in new[] { "basic.ppt", "shapes.pptx" })
         {
+            using (var deck = new SlideReader(Path.Combine(folder, name)))
+            {
+                Expect(deck.Layout.sizes.Length == (name == "basic.ppt" ? 2 : 6), name + " page order");
+                for (int page = 0; page < deck.Layout.sizes.Length; page++)
+                {
+                    var image = await Task.Run(() => deck.Draw(page, 1));
+                    var drawing = (DrawingGroup)((DrawingImage)image).Drawing;
+                    Expect(image.IsFrozen && drawing.Children.Count > 1, name + " page " + (page + 1));
+                    var visual = new DrawingVisual();
+                    using (var context = visual.RenderOpen()) context.DrawImage(image, new Rect(0,0,720,540));
+                    var pixels = new RenderTargetBitmap(720,540,96,96,PixelFormats.Pbgra32);
+                    pixels.Render(visual);
+                    byte[] data = new byte[720*540*4];
+                    pixels.CopyPixels(data, 720*4, 0);
+                    Expect(data.Count(b => b < 235) > 200, "nonblank slide " + page);
+                    var output = new PngBitmapEncoder();
+                    output.Frames.Add(BitmapFrame.Create(pixels));
+                    using (var stream = File.Create(Path.Combine(folder, name + "-" + (page+1) + ".png"))) output.Save(stream);
+                }
+            }
             editor.Open(Path.Combine(folder, name), false);
             for (int retry = 0; retry < 120; retry++)
             {
@@ -309,17 +329,11 @@ internal static class Verify
             var pages = (Canvas)editor.Window.FindName("Pages");
             var grid = (DataGrid)editor.Window.FindName("Cells");
             string extension = Path.GetExtension(args[1]).ToLowerInvariant();
-            bool coverSeen = false;
             var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(12) };
             timer.Tick += delegate {
                 var elapsed = DateTime.Now - started;
                 var first = pages.Children.OfType<Border>().FirstOrDefault();
                 var image = first == null ? null : first.Child as Image;
-                if (!coverSeen && first != null && first.Background is ImageBrush && first.IsVisible && first.ActualHeight > 0)
-                {
-                    coverSeen = true;
-                    Console.WriteLine("PPTX embedded cover {0:F0} ms", elapsed.TotalMilliseconds);
-                }
                 bool ready = image != null && image.ActualHeight > 0 && image.IsVisible;
                 if (extension == ".doc" || extension == ".docx")
                     ready = editor.TextArea.IsVisible && editor.TextArea.ActualHeight > 0 &&

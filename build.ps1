@@ -19,13 +19,7 @@ foreach ($namespace in 'Foundation','Data','Storage','Graphics') {
     $references+="/reference:$env:WINDIR\System32\WinMetadata\Windows.$namespace.winmd"
 }
 $sources+="$PSScriptRoot\SlideReader.cs","$PSScriptRoot\WorkbookReader.cs"
-if (!(Test-Path "$PSScriptRoot/slides.zip") -or
-    (Get-Item "$PSScriptRoot/Slides.java").LastWriteTime -gt (Get-Item "$PSScriptRoot/slides.zip").LastWriteTime -or
-    (Get-Item "$PSScriptRoot/pack_slides.py").LastWriteTime -gt (Get-Item "$PSScriptRoot/slides.zip").LastWriteTime) {
-    & "$PSScriptRoot/slides.ps1" -PythonExe $PythonExe
-    if ($LASTEXITCODE) {exit $LASTEXITCODE}
-}
-$references+="/resource:$PSScriptRoot/slides.zip,slides.zip"
+$sources+="$PSScriptRoot\OfficeStorage.cs","$PSScriptRoot\LegacySlides.cs","$PSScriptRoot\SlideDrawing.cs"
 $references+="/win32icon:$PSScriptRoot\Jianwen.ico","/resource:$PSScriptRoot\Jianwen.ico,Jianwen.ico"
 $kind='winexe'
 $entry='Program'

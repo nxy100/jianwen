@@ -62,11 +62,11 @@ internal sealed class PdfReader : IDisposable
         using (var buffer = new InMemoryRandomAccessStream())
         {
             var size = page.Size;
-            double ratio = Math.Min(scale * 1.25, 4200 / Math.Max(size.Width, size.Height));
+            double ratio = Math.Min(scale * 1.1, 4200 / Math.Max(size.Width, size.Height));
             var options = new PdfPageRenderOptions {
                 DestinationWidth = (uint)Math.Max(1, Math.Round(size.Width * ratio)),
                 DestinationHeight = (uint)Math.Max(1, Math.Round(size.Height * ratio)),
-                BitmapEncoderId = Windows.Graphics.Imaging.BitmapEncoder.BmpEncoderId
+                BitmapEncoderId = Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId
             };
             var render = page.RenderToStreamAsync(buffer, options);
             using (var done = new ManualResetEventSlim())
