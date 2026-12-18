@@ -53,3 +53,33 @@ for name in ("阅读.pdf", "rotation.pdf"):
             position = boxes[0] * page.rotation_matrix
             assert abs(position.x0 - 60) < 2 and abs(position.y0 - 90) < 6, position
 print("PASS PDF text, undo, repeated saves, crop boxes and four page rotations")
+
+from xml.etree import ElementTree as ET
+compat = folder / "compat-check"
+if compat.exists():
+    for name in ("features", "strict"):
+        with ZipFile(compat / (name + ".docx")) as before, ZipFile(compat / ("edited-" + name + ".docx")) as after:
+            part = "word/document.xml"
+            assert all(before.read(k) == after.read(k) for k in before.namelist() if k != part)
+            root = ET.fromstring(after.read(part))
+            assert root.tag == ET.fromstring(before.read(part)).tag
+            assert len(root.findall(".//{*}oMath")) == 2
+            assert "BodyMarker edited" in "".join(root.itertext())
+            assert "1.NumberedMarker" not in "".join(root.itertext())
+        with ZipFile(compat / (name + ".xlsx")) as before, ZipFile(compat / ("edited-" + name + ".xlsx")) as after:
+            part = "xl/worksheets/sheet1.xml"
+            assert all(before.read(k) == after.read(k) for k in before.namelist() if k not in (part, "xl/workbook.xml"))
+            root = ET.fromstring(after.read(part))
+            assert root.tag == ET.fromstring(before.read(part)).tag
+            cells = {cell.get("r"): cell for cell in root.findall(".//{*}c")}
+            assert cells["B2"].find("{*}v").text == "0.375"
+            assert cells["A5"].find("{*}v").text == "2456.78"
+            assert "HiddenRow" in "".join(cells["A3"].itertext()) and "HiddenColumn" in "".join(cells["F1"].itertext())
+            assert "after-hidden" in "".join(cells["D5"].itertext())
+    saved = openpyxl.load_workbook(compat / "edited-features.xlsx").active
+    assert saved["B2"].value == 0.375 and saved["B2"].number_format == "0%"
+    assert saved["C2"].value == "=A2*B2" and saved["D2"].value == 123
+    assert str(saved["E2"].value) == "2026-12-16 10:01:02"
+    assert saved.row_dimensions[3].hidden and saved.column_dimensions["F"].hidden
+    assert len(saved._images) == 1 and len(saved._charts) == 1
+    print("PASS Strict namespaces, figures, equations, headers, correct edit coordinates and numeric values")

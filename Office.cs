@@ -1,6 +1,7 @@
 using System;
 using System.Data;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -13,11 +14,12 @@ internal sealed partial class EditorWindow
     private DateTime officeTime;
     private int index, rowStart, colStart;
     private double zoom;
-    private bool updating, pdf, slides;
+    private bool updating, pdf, slides, previewOnly, legacySheet;
     private DataGrid cells;
     private ComboBox sheets;
     private Reply view;
     private string priorValue;
+    private int[] rowMap = new int[0];
     private readonly bool[,] locked = new bool[200, 26];
     private string CurrentPath { get { return engine == null ? file.PathName : officePath; } }
 
@@ -31,7 +33,10 @@ internal sealed partial class EditorWindow
         sheets.SelectionChanged += delegate {
             if (!updating && sheets.SelectedIndex >= 0) TryOffice(() => Navigate(sheets.SelectedIndex, 0, 0, 1));
         };
-        cells.LoadingRow += (sender, args) => args.Row.Header = rowStart + args.Row.GetIndex() + 1;
+        cells.LoadingRow += (sender, args) => {
+            int i = args.Row.GetIndex();
+            if (i >= 0 && i < rowMap.Length) args.Row.Header = rowStart + rowMap[i] + 1;
+        };
         cells.BeginningEdit += (sender, args) => {
             args.Cancel = locked[args.Row.GetIndex(), args.Column.DisplayIndex];
             priorValue = Convert.ToString(((DataRowView)args.Row.Item)[args.Column.DisplayIndex]);
@@ -41,6 +46,9 @@ internal sealed partial class EditorWindow
         };
         cells.CellEditEnding += EditCell;
         Action<string, Action> bind = (name, action) => Find<Button>(name).Click += delegate { TryOffice(action); };
+        bind("SheetObjects", () => {
+            if (CommitCell()) engine.Workbook.ShowObjects(Window,index,rowStart,colStart);
+        });
         bind("UpRows", () => Navigate(index, rowStart - 200, colStart, 1));
         bind("DownRows", () => Navigate(index, rowStart + 200, colStart, 1));
         bind("LeftCols", () => Navigate(index, rowStart, colStart - 26, 1));
@@ -92,7 +100,8 @@ internal sealed partial class EditorWindow
         if (value == priorValue) return;
         args.Cancel = true;
         TryOffice(delegate {
-            engine.EditCell(index, rowStart+row+1, colStart+col+1, value);
+            string shown = engine.EditCell(index, rowStart+rowMap[row]+1, colStart+col+1, value);
+            ((TextBox)args.EditingElement).Text = shown;
             args.Cancel = false;
             MarkChanged();
         });
@@ -102,13 +111,18 @@ internal sealed partial class EditorWindow
     {
         if (engine != null) engine.Dispose();
         engine = next;
+        savedCopy = false;
         view = null;
         officePath = path;
         slides = IsSlides(path);
+        string extension = Path.GetExtension(path ?? "").ToLowerInvariant();
+        legacySheet = extension == ".xls";
+        previewOnly = legacySheet || extension == ".docm" || extension == ".xlsm" || extension == ".pptm";
+        TextArea.IsReadOnly = cells.IsReadOnly = reading || previewOnly;
         pdf = slides || (next != null && path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase));
         foreach (string name in new[] { "SaveFile", "SaveAs", "Note", "NoteHint", "UndoNote" })
-            Find<FrameworkElement>(name).Visibility = slides ? Visibility.Collapsed : Visibility.Visible;
-        Find<WrapPanel>("WordTools").Visibility = next == null ? Visibility.Visible : Visibility.Collapsed;
+            Find<FrameworkElement>(name).Visibility = slides || previewOnly ? Visibility.Collapsed : Visibility.Visible;
+        Find<WrapPanel>("WordTools").Visibility = next == null && !previewOnly ? Visibility.Visible : Visibility.Collapsed;
         feedback.Stop();
         findBar.Visibility = Visibility.Collapsed;
         Find<Border>("WordPane").Visibility = Find<Button>("FindButton").Visibility = next == null ? Visibility.Visible : Visibility.Collapsed;
@@ -168,29 +182,42 @@ internal sealed partial class EditorWindow
         updating = false;
         cells.ItemsSource = null;
         cells.Columns.Clear();
+        Find<Button>("SheetObjects").Visibility = engine.Workbook != null && engine.Workbook.HasObjects(number)
+            ? Visibility.Visible : Visibility.Collapsed;
         var table = new DataTable();
         foreach (string header in result.columns)
         {
             table.Columns.Add(header);
             cells.Columns.Add(new DataGridTextColumn { Header = header, Width = 124,
+                Visibility = result.hiddenColumns != null && result.hiddenColumns[cells.Columns.Count]
+                    ? Visibility.Collapsed : Visibility.Visible,
                 Binding = new Binding("[" + header + "]") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus } });
         }
-        for (int offset = 0; offset < 200; offset++) table.Rows.Add(table.NewRow());
+        rowMap = Enumerable.Range(0,200).Where(i=>result.hiddenRows==null || !result.hiddenRows[i]).ToArray();
+        int[] visible = new int[200];
+        for (int i=0; i<rowMap.Length; i++)
+        {
+            visible[rowMap[i]]=i;
+            table.Rows.Add(table.NewRow());
+        }
         Array.Clear(locked, 0, locked.Length);
         foreach (var cell in result.cells)
         {
-            int offset = (int)cell[0], column = (int)cell[1];
+            int offset = visible[(int)cell[0]], column = (int)cell[1];
             table.Rows[offset][column] = cell[2];
             locked[offset, column] = (bool)cell[3];
+            if (engine.Csv == null && cell[2].ToString().Length >= 15 && cells.Columns[column].Width.Value < 188)
+                cells.Columns[column].Width = 188;
         }
         cells.ItemsSource = table.DefaultView;
-        cells.ScrollIntoView(cells.Items[0], cells.Columns[0]);
+        var first = cells.Columns.FirstOrDefault(c => c.Visibility == Visibility.Visible);
+        if (first != null && cells.Items.Count > 0) cells.ScrollIntoView(cells.Items[0], first);
         Find<Button>("UpRows").IsEnabled = row > 0;
         Find<Button>("DownRows").IsEnabled = row < 1048376;
         Find<Button>("LeftCols").IsEnabled = col > 0;
         Find<Button>("RightCols").IsEnabled = col < 16358;
         Find<TextBlock>("Extent").Text = "数据范围  " + result.extent;
         bool csv = officePath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
-        count.Text = "双击编辑  ·  " + (csv ? "CSV 文本" : "公式显示为表达式") + "  ·  第 " + (row + 1) + "–" + (row + 200) + " 行";
+        count.Text = (previewOnly ? "只读  ·  " : "双击编辑  ·  ") + (legacySheet ? "已有结果" : csv ? "CSV 文本" : "公式显示为表达式") + "  ·  第 " + (row + 1) + "–" + (row + 200) + " 行";
     }
 }

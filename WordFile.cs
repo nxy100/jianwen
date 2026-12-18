@@ -13,12 +13,12 @@ using System.Windows.Media.Imaging;
 using System.Xml;
 using System.Xml.Linq;
 
-internal sealed class WordFile
+internal sealed partial class WordFile
 {
-    private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-    private static readonly XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    private static readonly XNamespace Drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
-    private static readonly XNamespace Frame = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    private XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    private XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    private XNamespace Drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private XNamespace Frame = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
     private const string Part = "word/document.xml";
     private const int MaxFile = 96 * 1024 * 1024;
     private readonly Dictionary<string, XElement> styles = new Dictionary<string, XElement>();
@@ -39,6 +39,15 @@ internal sealed class WordFile
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Read))
         {
             file.document = Load(zip, Part);
+            if (file.document != null && file.document.Root != null &&
+                file.document.Root.Name.NamespaceName == "http://purl.oclc.org/ooxml/wordprocessingml/main")
+            {
+                file.W = file.document.Root.Name.Namespace;
+                file.R = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+                file.Drawing = "http://purl.oclc.org/ooxml/drawingml/main";
+                file.Frame = "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing";
+            }
+            var W = file.W;
             if (file.document == null || file.document.Root == null || file.document.Root.Element(W + "body") == null)
                 throw new InvalidDataException("这个文件没有可编辑的 Word 正文。");
             if (zip.Entries.Any(entry => entry.FullName.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
@@ -56,6 +65,7 @@ internal sealed class WordFile
                     if (id != null) file.styles[id] = style;
                 }
             file.LoadImages(zip);
+            file.LoadCompatibility(zip);
         }
         return file;
     }
@@ -63,6 +73,7 @@ internal sealed class WordFile
     internal static WordFile Import(string text)
     {
         var file = Create();
+        var W = file.W;
         var body = file.document.Root.Element(W + "body");
         body.Element(W + "p").ReplaceWith(text.Replace("\r", "").Split('\n').Select(line =>
             new XElement(W + "p", new XElement(W + "r", new XElement(W + "t",
@@ -72,14 +83,17 @@ internal sealed class WordFile
 
     internal static WordFile Create()
     {
+        var file = new WordFile();
+        var W = file.W;
         var section = new XElement(W + "sectPr",
             new XElement(W + "pgSz", new XAttribute(W + "w", 12240), new XAttribute(W + "h", 15840)),
             new XElement(W + "pgMar", new XAttribute(W + "top", 1440), new XAttribute(W + "right", 1440),
                 new XAttribute(W + "bottom", 1440), new XAttribute(W + "left", 1440),
                 new XAttribute(W + "header", 720), new XAttribute(W + "footer", 720), new XAttribute(W + "gutter", 0)));
         var body = new XElement(W + "body", new XElement(W + "p"), section);
-        return new WordFile { document = new XDocument(new XElement(W + "document",
-            new XAttribute(XNamespace.Xmlns + "w", W), body)) };
+        file.document = new XDocument(new XElement(W + "document",
+            new XAttribute(XNamespace.Xmlns + "w", W), body));
+        return file;
     }
 
     private static XDocument Load(ZipArchive zip, string name)
@@ -133,6 +147,7 @@ internal sealed class WordFile
 
     internal FlowDocument View()
     {
+        listCounts.Clear();
         var flow = new FlowDocument { FontFamily = new FontFamily("Times New Roman, Microsoft YaHei UI"), FontSize = 16,
             Foreground = new SolidColorBrush(Color.FromRgb(33, 43, 57)), ColumnWidth = double.PositiveInfinity,
             PagePadding = new Thickness(58, 44, 58, 60) };
@@ -164,21 +179,24 @@ internal sealed class WordFile
             else if (element.Name == W + "tbl") view.Add(LoadTable(element));
             else if (element.Name != W + "sectPr" && element.Name != W + "tcPr")
             {
-                var notice = new Paragraph(new InlineUIContainer(new TextBlock { Text = "〔文档对象〕", Foreground = Brushes.SlateGray }));
+                string label = element.Name == W+"sdt" ? ParagraphText(element) : "";
+                var notice = new Paragraph(new InlineUIContainer(new TextBlock {
+                    Text = label.Length == 0 ? "〔文档对象〕" : label, MaxWidth=510, TextWrapping=TextWrapping.Wrap,
+                    Foreground = Brushes.SlateGray, ToolTip="文档对象 · 只读预览" }));
                 notice.Tag = element;
                 view.Add(notice);
             }
         }
     }
 
-    private static int? Number(XElement element, string name)
+    private int? Number(XElement element, string name)
     {
         int value;
         return element != null && int.TryParse((string)element.Attribute(W + name), NumberStyles.Integer,
             CultureInfo.InvariantCulture, out value) ? (int?)value : null;
     }
 
-    private static bool IsOn(XElement element)
+    private bool IsOn(XElement element)
     {
         if (element == null) return false;
         string val = (string)element.Attribute(W + "val");
@@ -209,9 +227,19 @@ internal sealed class WordFile
         }
         if (style != null) ApplyRun(p, style.Element(W + "rPr"));
         if (properties != null) ApplyRun(p, properties.Element(W + "rPr"));
+        AddNumber(p, properties, styleProps);
         foreach (var item in source.Descendants().Where(node => node.Ancestors(W + "p").FirstOrDefault() == source))
         {
-            if (VisiblePart(item))
+            if (item.Name == W+"footnoteReference" || item.Name == W+"endnoteReference" || item.Name == W+"commentReference")
+                p.Inlines.Add(new InlineUIContainer(NoteMarker(item)));
+            else if (item.Name.LocalName == "oMath")
+            {
+                string formula = MathText(item, 0);
+                p.Inlines.Add(new InlineUIContainer(new TextBlock { Text = formula.Length == 0 ? "〔公式〕" : formula,
+                    FontFamily = new FontFamily("Cambria Math"), FontSize = p.FontSize + 1, ToolTip = "数学公式 · 线性预览" }));
+            }
+            else if (item.Ancestors().Any(x => x.Name.LocalName == "oMath")) continue;
+            else if (VisiblePart(item))
             {
                 if (item.Name == W + "br" || item.Name == W + "cr") { p.Inlines.Add(new LineBreak());continue; }
                 var run = new Run(Value(item));
@@ -221,21 +249,21 @@ internal sealed class WordFile
                 ApplyRun(run, original);
                 p.Inlines.Add(run);
             }
-            else if (item.Name == W + "drawing")
+            else if (item.Name == W + "drawing" || item.Name == W + "object" || item.Name == W + "pict")
             {
                 var imageRef = item.Descendants(Drawing + "blip").FirstOrDefault();
                 var id = imageRef == null ? null : (string)imageRef.Attribute(R + "embed");
                 ImageSource image;
                 FrameworkElement display = id != null && images.TryGetValue(id, out image)
                     ? (FrameworkElement)ImageView(item, image)
-                    : new TextBlock { Text = "〔图片〕", Foreground = Brushes.SlateGray };
+                    : new TextBlock { Text = ObjectText(item), Foreground = Brushes.SlateGray };
                 p.Inlines.Add(new InlineUIContainer(display));
             }
         }
         return p;
     }
 
-    private static Image ImageView(XElement drawing, ImageSource source)
+    private Image ImageView(XElement drawing, ImageSource source)
     {
         var extent = drawing.Descendants(Frame + "extent").FirstOrDefault();
         long width;
@@ -245,7 +273,7 @@ internal sealed class WordFile
                 ? Math.Min(560, width / 9525.0) : double.NaN };
     }
 
-    private static void ApplyRun(TextElement view, XElement style)
+    private void ApplyRun(TextElement view, XElement style)
     {
         if (style == null) return;
         if (style.Element(W + "b") != null) view.FontWeight = IsOn(style.Element(W + "b")) ? FontWeights.Bold : FontWeights.Normal;
@@ -288,19 +316,19 @@ internal sealed class WordFile
         return table;
     }
 
-    private static bool VisiblePart(XElement item)
+    private bool VisiblePart(XElement item)
     {
-        return item.Parent != null && item.Parent.Name == W + "r" &&
+        return item.Parent != null && item.Parent.Name == W + "r" && !item.Ancestors().Any(n => n.Name.LocalName == "oMath") &&
             (item.Name == W + "t" || item.Name == W + "tab" || item.Name == W + "br" || item.Name == W + "cr") &&
             !item.Ancestors().Any(node => node.Name == W + "del" || node.Name == W + "moveFrom");
     }
 
-    private static string Value(XElement item)
+    private string Value(XElement item)
     {
         return item.Name == W + "tab" ? "\t" : item.Name == W + "br" || item.Name == W + "cr" ? "\n" : item.Value;
     }
 
-    private static string Text(InlineCollection inlines)
+    private string Text(InlineCollection inlines)
     {
         var result = new StringBuilder();
         foreach (var inline in inlines)
@@ -314,7 +342,7 @@ internal sealed class WordFile
         return result.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
     }
 
-    private static IEnumerable<XElement> TextElements(string value)
+    private IEnumerable<XElement> TextElements(string value)
     {
         int start = 0;
         for (int i = 0; i < value.Length; i++)
@@ -327,7 +355,7 @@ internal sealed class WordFile
         if (start < value.Length) yield return new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), value.Substring(start));
     }
 
-    private static void UpdateText(XElement paragraph, string value)
+    private void UpdateText(XElement paragraph, string value)
     {
         var parts = paragraph.Descendants().Where(item => item.Ancestors(W + "p").FirstOrDefault() == paragraph && VisiblePart(item)).ToArray();
         string old = string.Concat(parts.Select(Value));
@@ -361,7 +389,7 @@ internal sealed class WordFile
         }
     }
 
-    private static IEnumerable<Inline> Leaves(InlineCollection collection)
+    private IEnumerable<Inline> Leaves(InlineCollection collection)
     {
         foreach (var inline in collection)
         {
@@ -374,21 +402,21 @@ internal sealed class WordFile
         }
     }
 
-    private static bool Underlined(Inline inline)
+    private bool Underlined(Inline inline)
     {
         for (; inline != null; inline = inline.Parent as Inline)
             if (inline.TextDecorations != null && inline.TextDecorations.Any(item => item.Location == TextDecorationLocation.Underline)) return true;
         return false;
     }
 
-    private static string Signature(Paragraph paragraph)
+    private string Signature(Paragraph paragraph)
     {
         return paragraph.TextAlignment + "|" + string.Join("|", Leaves(paragraph.Inlines).Select(inline =>
             string.Join("/", inline is Run ? ((Run)inline).Text.Length : 1, inline.FontFamily.Source, inline.FontSize,
                 inline.FontWeight, inline.FontStyle, Underlined(inline))));
     }
 
-    private static XElement StyledRun(XElement original, Inline inline, string text)
+    private XElement StyledRun(XElement original, Inline inline, string text)
     {
         var originalProps = original.Element(W + "rPr");
         var props = originalProps == null ? new XElement(W + "rPr") : new XElement(originalProps);
@@ -407,7 +435,7 @@ internal sealed class WordFile
         return new XElement(W + "r", original.Attributes(), props, TextElements(text));
     }
 
-    private static void FormatParagraph(XElement target, Paragraph paragraph)
+    private void FormatParagraph(XElement target, Paragraph paragraph)
     {
         var props = target.Element(W + "pPr");
         if (props == null) { props = new XElement(W + "pPr"); target.AddFirst(props); }
@@ -448,10 +476,11 @@ internal sealed class WordFile
         }
     }
 
-    private static bool ProtectedBlock(XElement block)
+    private bool ProtectedBlock(XElement block)
     {
         return block.Name != W + "p" || block.Descendants().Any(node => node.Name == W + "drawing" ||
-            node.Name == W + "sectPr" || node.Name == W + "object" || node.Name == W + "pict");
+            node.Name == W+"footnoteReference" || node.Name == W+"endnoteReference" || node.Name == W+"commentReference" ||
+            node.Name.LocalName == "oMath" || node.Name == W + "sectPr" || node.Name == W + "object" || node.Name == W + "pict");
     }
 
     private IEnumerable<XElement> WriteBlocks(XElement original, BlockCollection blocks, List<Action> refresh)
@@ -530,6 +559,8 @@ internal sealed class WordFile
 
     internal void Save(FlowDocument view, string path)
     {
+        if (PathName != null && PathName.EndsWith(".docm",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("带宏文档仅供阅读。");
         var destination = System.IO.Path.GetFullPath(path);
         var latest = new XDocument(document);
         var body = document.Root.Element(W + "body");

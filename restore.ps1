@@ -25,7 +25,7 @@ try {
                 if ($id -eq 'pdfsharp-gdi' -and $entry.Name -notin @('PdfSharp-gdi.dll','PdfSharp.Shared.dll','PdfSharp.System.dll','PdfSharp.Cryptography.dll')) { continue }
                 if ($files.ContainsKey($entry.Name)) { throw "Duplicate assembly $($entry.Name)" }
                 $files[$entry.Name]=$true
-                if ($entry.Name -eq 'PdfSharp-gdi.dll') {
+                if ($entry.Name -in @('PdfSharp-gdi.dll','ExcelDataReader.dll')) {
                     [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,(Join-Path $lib $entry.Name),$true)
                 }
                 $source=$entry.Open()
@@ -39,6 +39,7 @@ try {
             }
         } finally { $package.Dispose() }
     }
+    [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$PSScriptRoot/ExcelDataReader-LICENSE.txt","ExcelDataReader-LICENSE.txt") | Out-Null
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$PSScriptRoot/PDFsharp-LICENSE.txt","PDFsharp-LICENSE.txt") | Out-Null
 } finally { $zip.Dispose(); $output.Dispose() }
 Move-Item -LiteralPath $temp -Destination $bundle -Force

@@ -314,8 +314,99 @@ internal static class Verify
             runs[0].FontStyle == FontStyles.Italic && runs[0].TextDecorations.Count > 0 &&
             runs[0].FontSize == 24 && runs[0].FontFamily.Source.StartsWith("宋体") &&
             runs.Last().FontWeight == FontWeights.Normal, "Word formatting");
+        await CheckCompatibility(editor,folder);
         Console.WriteLine("PASS Word formatting");
         Console.WriteLine("PASS external DOCX, native paragraph editing, table cells, formatting, intact header and picture, Save As, repeated save and new DOCX.");
+    }
+
+    private static async Task CheckCompatibility(EditorWindow editor,string folder)
+    {
+        string dir=Path.Combine(folder,"compat-check");
+        if (!Directory.Exists(dir)) return;
+        var window=editor.Window;
+        var notice=(Button)window.FindName("Compatibility");
+        foreach (string name in new[]{"features","strict"})
+        {
+            string doc=Path.Combine(dir,name+".docx");
+            Expect(editor.Open(doc,false),"open "+doc);
+            window.UpdateLayout();
+            Expect(((TextBlock)window.FindName("PageHead")).Text.Contains("HeaderMarker") &&
+                ((TextBlock)window.FindName("PageFoot")).Text.Contains("FooterMarker"),"header/footer");
+            var tags=editor.TextArea.Document.Blocks.OfType<Paragraph>().SelectMany(p=>p.Inlines.OfType<InlineUIContainer>())
+                .Select(c=>c.Child).OfType<TextBlock>().ToArray();
+            Expect(tags.Select(t=>t.Text).SequenceEqual(new[]{"1.","2.","•","EquationMarker","(a)/(b)","〔脚注〕","ContentsMarker"}),
+                "lists/math/content controls "+string.Join("|",tags.Select(t=>t.Text)));
+            Expect(((TextBlock)tags[5].ToolTip).Text=="NoteMarker","footnote");
+            Expect(notice.IsVisible && notice.Content.ToString().Contains("副本"),"copy notice");
+            Capture(window,Path.Combine(folder,"compat-word.png"));
+            ((Paragraph)editor.TextArea.Document.Blocks.FirstBlock).Inlines.Add(new Run(" edited"));
+            editor.Write(Path.Combine(dir,"edited-"+name+".docx"));
+            Expect(!notice.Content.ToString().Contains("副本"),"save copy only once");
+            string sheet=Path.Combine(dir,name+".xlsx");
+            Expect(editor.Open(sheet,false),"open "+sheet);
+            await Task.Delay(100);
+            var grid=(DataGrid)window.FindName("Cells");
+            grid.UpdateLayout();
+            Func<int,int,string> read=(r,c)=>((System.Data.DataRowView)grid.Items[r])[c].ToString();
+            Expect(grid.Items.Count==199 && grid.Columns[5].Visibility==Visibility.Collapsed && read(2,0)=="Merged","hidden rows and columns");
+            Expect(read(1,1)=="25%" && read(1,3)=="000123" && read(1,4)=="2026-12-15 09:05:12","number formats");
+            Expect(read(3,0)=="¥1,234.56" && read(3,1)=="12.50%" && read(3,2)=="84:00:00","currency & elapsed time");
+            Expect(((Button)window.FindName("SheetObjects")).IsVisible,"gallery button");
+            Capture(window,Path.Combine(folder,"compat-grid.png"));
+            using (var book=Engine.Open(sheet,false))
+            {
+                var panel=(DockPanel)book.Workbook.ObjectPanel(0,0,0);
+                var select=panel.Children.OfType<ComboBox>().Single();
+                var image=panel.Children.OfType<Image>().Single();
+                Expect(select.Items.Count==2 && image.Source is BitmapSource,"worksheet image");
+                select.SelectedIndex=1;
+                var chart=image.Source as DrawingImage;
+                Expect(chart!=null && ((DrawingGroup)chart.Drawing).Children.Count>6,"worksheet chart");
+            }
+            Action<int,int,string> edit=(r,c,text)=>{
+                grid.Focus();
+                grid.CurrentCell=new DataGridCellInfo(grid.Items[r],grid.Columns[c]);
+                Expect(grid.BeginEdit(),"start format edit");
+                grid.UpdateLayout();
+                ((TextBox)grid.Columns[c].GetCellContent(grid.Items[r])).Text=text;
+                Expect(grid.CommitEdit(DataGridEditingUnit.Cell,true) && grid.CommitEdit(DataGridEditingUnit.Row,true),"commit edit");
+            };
+            edit(1,1,"37.5%");
+            edit(3,0,"¥2,456.78");
+            edit(3,3,"after-hidden");
+            edit(1,4,"2026-12-16 10:01:02");
+            string copy=Path.Combine(dir,"edited-"+name+".xlsx");
+            editor.Write(copy);
+            Expect(editor.Open(copy,false),"reopen edited sheet");
+            Expect(read(1,1)=="38%" && read(3,0)=="¥2,456.78" && read(3,3)=="after-hidden" &&
+                read(1,4)=="2026-12-16 10:01:02","saved edited values "+read(1,1)+" "+read(3,0)+" "+read(3,3)+" "+read(1,4));
+            Console.WriteLine("PASS "+name+" Word and Excel compatibility, gallery and edits");
+        }
+        var cells = (DataGrid)window.FindName("Cells");
+        await Drop(editor,cells,Path.Combine(dir,"legacy.xls"));
+        var sheets = (ComboBox)window.FindName("Sheets");
+        Expect(sheets.Items.Count==2 && cells.IsReadOnly && cells.Items.Count==199 &&
+            cells.Columns[2].Visibility==Visibility.Collapsed,"XLS visibility "+sheets.Items.Count+" "+cells.Items.Count+" "+cells.Columns[2].Visibility);
+        var first = (System.Data.DataRowView)cells.Items[0];
+        Expect(first[0].ToString()=="中文" && first[1].ToString()=="25%" &&
+            ((System.Data.DataRowView)cells.Items[1])[0].ToString()=="第三行","XLS values");
+        sheets.SelectedIndex=1;
+        Expect(((System.Data.DataRowView)cells.Items[0])[0].ToString()=="合计","XLS sheet navigation");
+        Console.WriteLine("PASS read-only XLS, hidden sheets, rows and columns");
+        foreach (var ext in new[]{"docm","xlsm","pptm"})
+        {
+            string path=Path.Combine(dir,"preview."+ext);
+            if (ext=="pptm" && !File.Exists(path)) continue;
+            Expect(editor.Open(path,false),ext);
+            editor.ToggleReading(); editor.ToggleReading();
+            Expect(editor.TextArea.IsReadOnly && cells.IsReadOnly && !((Button)window.FindName("SaveFile")).IsVisible,ext+" read-only");
+            bool rejected=false;
+            try { editor.Write(Path.Combine(dir,"refused."+ext)); } catch (InvalidOperationException) { rejected=true; }
+            Expect(rejected,ext+" write rejected");
+            Console.WriteLine("PASS read-only "+ext);
+        }
+        editor.SetFile(WordFile.Create());
+        Expect(!editor.TextArea.IsReadOnly && !cells.IsReadOnly,"restore editing");
     }
 
     private static void MeasureEdits(string folder)

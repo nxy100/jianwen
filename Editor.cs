@@ -14,11 +14,11 @@ using System.Windows.Threading;
 
 internal sealed partial class EditorWindow
 {
-    private const string Filter = "支持的文件|*.docx;*.doc;*.xlsx;*.csv;*.pdf;*.ppt;*.pptx|Word 文档|*.docx;*.doc|表格|*.xlsx;*.csv|PDF 文档|*.pdf|幻灯片|*.ppt;*.pptx";
+    private const string Filter = "支持的文件|*.docx;*.docm;*.doc;*.xlsx;*.xls;*.xlsm;*.csv;*.pdf;*.ppt;*.pptx;*.pptm|Word 文档|*.docx;*.docm;*.doc|表格|*.xlsx;*.xls;*.xlsm;*.csv|PDF 文档|*.pdf|幻灯片|*.ppt;*.pptx;*.pptm";
     private static bool IsSlides(string path)
     {
         string extension = Path.GetExtension(path ?? "").ToLowerInvariant();
-        return extension == ".ppt" || extension == ".pptx";
+        return extension == ".ppt" || extension == ".pptx" || extension == ".pptm";
     }
     private string importedName;
     internal readonly Window Window;
@@ -54,6 +54,9 @@ internal sealed partial class EditorWindow
         };
         Find<Button>("OpenFile").Click += delegate { ChooseFile(); };
         Find<Button>("NewFile").Click += delegate { if (MayClose()) SetFile(WordFile.Create()); };
+        Find<Button>("Compatibility").Click += delegate {
+            MessageBox.Show(Window, CompatibilityText, "兼容性说明", MessageBoxButton.OK, MessageBoxImage.Information);
+        };
         Find<Button>("SaveFile").Click += delegate { Save(false); };
         Find<Button>("SaveAs").Click += delegate { Save(true); };
         Find<Button>("FindButton").Click += delegate { ShowFind(); };
@@ -150,6 +153,8 @@ internal sealed partial class EditorWindow
         try { TextArea.Document = opened.View(); }
         finally { replacing = false; }
         file = opened;
+        ShowMargin("PageHead", "页眉", opened.Header);
+        ShowMargin("PageFoot", "页脚", opened.Footer);
         importedName = null;
         SwitchView(null, opened.PathName);
         dirty = false;
@@ -170,7 +175,7 @@ internal sealed partial class EditorWindow
         {
             if (confirm && !MayClose()) return false;
             string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension == ".xlsx" || extension == ".csv" || extension == ".pdf" || IsSlides(path)) OpenOffice(Path.GetFullPath(path), prepared);
+            if (extension == ".xlsx" || extension == ".xlsm" || extension == ".xls" || extension == ".csv" || extension == ".pdf" || IsSlides(path)) OpenOffice(Path.GetFullPath(path), prepared);
             else if (extension == ".doc")
             {
                 var imported = word == null ? null : word.GetAwaiter().GetResult();
@@ -178,7 +183,7 @@ internal sealed partial class EditorWindow
                 importedName = Path.GetFileName(path);
                 Describe();
             }
-            else if (extension == ".docx") SetFile(word == null ? WordFile.Open(path) : word.GetAwaiter().GetResult());
+            else if (extension == ".docx" || extension == ".docm") SetFile(word == null ? WordFile.Open(path) : word.GetAwaiter().GetResult());
             else throw new NotSupportedException("简文暂不支持这种文件格式：" + extension);
             return true;
         }
@@ -213,19 +218,46 @@ internal sealed partial class EditorWindow
         return WordFile.Import(LegacyText.Read(path));
     }
 
+    private bool savedCopy;
+    private bool ProtectSource { get { return !previewOnly && !savedCopy && (engine == null ? file.NeedsCopy : engine.NeedsCopy); } }
+    private string CompatibilityText
+    {
+        get
+        {
+            string info = engine == null ? file.Compatibility : engine.Compatibility;
+            if (previewOnly)
+                return (legacySheet ? "旧版 XLS 以只读方式打开，公式只显示已有结果，图片和复杂排版可能省略。"
+                    : "带宏文档以只读方式打开，宏不会执行。") + (string.IsNullOrEmpty(info) ? "" : "\n"+info);
+            return ProtectSource ? info + "\n\n为保留原件，首次保存将另存副本。" : info;
+        }
+    }
+
+    private void ShowMargin(string control, string title, string text)
+    {
+        var label = Find<TextBlock>(control);
+        label.Text = title + "  ·  " + text;
+        label.ToolTip = text;
+        label.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private bool Save(bool saveAs)
     {
-        if (slides) return false;
+        if (slides || previewOnly) return false;
         if (!CommitCell()) return false;
         string path = CurrentPath;
         string extension = engine == null ? ".docx" : Path.GetExtension(path).ToLowerInvariant();
-        if (path == null || saveAs || (engine == null && importedName != null))
+        if (ProtectSource || path == null || saveAs || (engine == null && importedName != null))
         {
             var choose = new SaveFileDialog { Filter = extension + "|*" + extension, DefaultExt = extension, AddExtension = true,
                 OverwritePrompt = true, FileName = engine == null && importedName != null ? Path.ChangeExtension(importedName, ".docx") :
-                    path == null ? "未命名.docx" : Path.GetFileName(path) };
+                    path == null ? "未命名.docx" : ProtectSource ? Path.GetFileNameWithoutExtension(path) + "-副本" + extension : Path.GetFileName(path) };
             if (choose.ShowDialog(Window) != true) return false;
             path = choose.FileName;
+            if (ProtectSource && string.Equals(path,CurrentPath,StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(Window,"请使用其他文件名保留原件。","另存副本");
+                return false;
+            }
         }
         if (!string.Equals(Path.GetExtension(path), extension, StringComparison.OrdinalIgnoreCase))
         {
@@ -247,7 +279,7 @@ internal sealed partial class EditorWindow
 
     internal void Write(string path)
     {
-        if (slides) throw new InvalidOperationException("幻灯片仅供阅读。");
+        if (slides || previewOnly) throw new InvalidOperationException("此文件仅供阅读。");
         if (engine == null) { file.Save(TextArea.Document, path); importedName = null; }
         else
         {
@@ -256,6 +288,7 @@ internal sealed partial class EditorWindow
             officePath = path;
             officeTime = File.GetLastWriteTimeUtc(path);
         }
+        savedCopy = true;
         dirty = false;
         Describe();
     }
@@ -278,11 +311,16 @@ internal sealed partial class EditorWindow
     private void Describe()
     {
         string name = CurrentPath == null ? importedName ?? "未命名" : Path.GetFileName(CurrentPath);
+        var notice = Find<Button>("Compatibility");
+        notice.ToolTip = CompatibilityText;
+        notice.Content = ProtectSource ? "兼容性 · 另存副本" : "兼容性说明";
+        notice.Visibility = string.IsNullOrEmpty(CompatibilityText) ? Visibility.Collapsed : Visibility.Visible;
         title.Text = name;
         title.ToolTip = CurrentPath;
         Window.Title = (dirty ? "● " : "") + name + " — 简文";
         status.Text = dirty ? "未保存" : CurrentPath == null ? "新文档" : "已保存";
         if (slides) status.Text = "幻灯片 · 只读";
+        if (previewOnly) status.Text = legacySheet ? "XLS · 只读" : "只读 · 宏已禁用";
         if (engine == null && importedName != null) status.Text = (dirty ? "未保存 · " : "") + "已导入 Word 纯文本，保存为 DOCX";
     }
 
@@ -343,8 +381,8 @@ internal sealed partial class EditorWindow
         reading = !reading;
         foreach (string name in new[] { "Header", "WordHeader", "SheetHeader", "PageHeader", "Footer" })
             Find<FrameworkElement>(name).Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
-        TextArea.IsReadOnly = reading;
-        cells.IsReadOnly = reading;
+        TextArea.IsReadOnly = reading || previewOnly;
+        cells.IsReadOnly = reading || previewOnly;
         if (pdf) scroll.Focus();
         else if (engine != null) cells.Focus();
         else TextArea.Focus();
@@ -398,14 +436,14 @@ internal sealed partial class EditorWindow
             return;
         }
         Find<TextBlock>("DropAction").Text = path == null ? "请拖入一个支持的文件" : "松开即可打开";
-        Find<TextBlock>("DropName").Text = path == null ? "DOC、DOCX、XLSX、CSV、PDF、PPT、PPTX" : Path.GetFileName(path);
+        Find<TextBlock>("DropName").Text = path == null ? "Word、Excel、CSV、PDF、PowerPoint" : Path.GetFileName(path);
         hint.Visibility = Visibility.Visible;
     }
 
     private static string Dropped(IDataObject data)
     {
         var files = data.GetData(DataFormats.FileDrop) as string[];
-        return files != null && files.Length == 1 && new[] { ".docx", ".doc", ".xlsx", ".csv", ".pdf", ".ppt", ".pptx" }.Contains(Path.GetExtension(files[0]).ToLowerInvariant())
+        return files != null && files.Length == 1 && new[] { ".docx", ".docm", ".doc", ".xlsx", ".xlsm", ".xls", ".csv", ".pdf", ".ppt", ".pptx", ".pptm" }.Contains(Path.GetExtension(files[0]).ToLowerInvariant())
             ? files[0] : null;
     }
 }
@@ -432,9 +470,9 @@ internal static class Program
             path = Path.GetFullPath(path);
             switch (Path.GetExtension(path).ToLowerInvariant())
             {
-                case ".docx": word = Task.Run(() => WordFile.Open(path)); break;
+                case ".docm": case ".docx": word = Task.Run(() => WordFile.Open(path)); break;
                 case ".doc": word = Task.Run(() => EditorWindow.ImportLegacy(path)); break;
-                case ".pdf": case ".csv": case ".xlsx": case ".ppt": case ".pptx":
+                case ".pdf": case ".csv": case ".xls": case ".xlsm": case ".xlsx": case ".pptm": case ".ppt": case ".pptx":
                     prepared = Task.Run(() => Engine.Open(path, true));
                     break;
             }

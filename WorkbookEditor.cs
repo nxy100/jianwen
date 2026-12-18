@@ -67,7 +67,7 @@ internal sealed partial class WorkbookReader
         return sheet;
     }
 
-    internal void Change(int index,int row,int col,string value)
+    internal string Change(int index,int row,int col,string value)
     {
         if(row<1 || row>1048576 || col<1 || col>16384)throw new InvalidDataException("单元格超出 Excel 范围。");
         if(value.Length>32767 || (value.StartsWith("=") && value.Length>8193))
@@ -84,7 +84,9 @@ internal sealed partial class WorkbookReader
                 throw new InvalidDataException("不能直接修改合并区域的从属单元格、共享公式或数组公式。");
         SortedDictionary<int,string> fields;
         if(!sheet.Rows.TryGetValue(row,out fields))sheet.Rows[row]=fields=new SortedDictionary<int,string>();
+        value=Normalize(style,value);
         fields[col]=value;
+        return EditedDisplay(style,value);
     }
 
     private object[][] Overlay(int index,int top,int left,List<object[]> cells)
@@ -100,7 +102,9 @@ internal sealed partial class WorkbookReader
             {
                 int x=col.Key-left-1;
                 if(x<0 || x>=26)continue;
-                map[y*26+x]=new object[]{y,x,col.Value.StartsWith("'")?col.Value.Substring(1):col.Value,false};
+                int style;
+                pageStyles.TryGetValue((row.Key-1)*16384+col.Key-1,out style);
+                map[y*26+x]=new object[]{y,x,EditedDisplay(style,col.Value),false,col.Value};
             }
         }
         return map.Values.ToArray();
@@ -146,7 +150,7 @@ internal sealed partial class WorkbookReader
             bool asText=forced || textStyles.Contains((int?)field.Attribute("s")??0);
             if(!forced && text.StartsWith("=") && text.Length>1)
                 field.AddFirst(new XElement(Main+"f",text.Substring(1)));
-            else if(!asText && text.Length<=15 && Regex.IsMatch(text,@"^-?[0-9]+(\.[0-9]+)?$"))
+            else if(!asText && IsNumericInput(text))
                 field.AddFirst(new XElement(Main+"v",text));
             else if(!asText && (text.Equals("TRUE",StringComparison.OrdinalIgnoreCase) ||
                 text.Equals("FALSE",StringComparison.OrdinalIgnoreCase)))

@@ -50,6 +50,7 @@ internal sealed class Reply
     public string[] columns;
     public string extent;
     public object[][] cells;
+    public bool[] hiddenRows, hiddenColumns;
     public double[][] sizes;
 }
 
@@ -58,6 +59,8 @@ internal sealed class Engine : IDisposable
     internal readonly CsvFile Csv;
     private readonly PdfReader pdf;
     private readonly WorkbookReader workbook;
+    private readonly LegacyWorkbook legacyBook;
+    private readonly bool readOnly;
     private readonly SlideReader deck;
     internal readonly Reply First;
     internal readonly DateTime LastWrite;
@@ -69,17 +72,25 @@ internal sealed class Engine : IDisposable
     private Engine(string path, bool preload)
     {
         LastWrite=File.GetLastWriteTimeUtc(path);
+        string extension=Path.GetExtension(path).ToLowerInvariant();
+        readOnly=extension==".xls" || extension==".xlsm" || extension==".pptm" || extension==".pptx" || extension==".ppt";
         try
         {
-            switch (Path.GetExtension(path).ToLowerInvariant())
+            switch (extension)
             {
                 case ".csv": Csv = new CsvFile(path); First=Csv.View(0,0); break;
                 case ".pdf": pdf = new PdfReader(path,preload); First=pdf.Layout; break;
+                case ".xls":
+                    legacyBook=new LegacyWorkbook(path);
+                    First=legacyBook.View(0,0,0);
+                    break;
+                case ".xlsm":
                 case ".xlsx":
                     workbook=new WorkbookReader(File.ReadAllBytes(path));
                     First=workbook.View(0,0,0);
                     break;
                 case ".ppt":
+                case ".pptm":
                 case ".pptx": deck=new SlideReader(path); First=deck.Layout; break;
                 default: throw new NotSupportedException();
             }
@@ -89,13 +100,20 @@ internal sealed class Engine : IDisposable
 
     internal Reply Sheet(int index, int row, int col)
     {
+        if (legacyBook!=null) return legacyBook.View(index,row,col);
         return Csv!=null ? Csv.View(row,col) : workbook.View(index,row,col);
     }
 
-    internal void EditCell(int index,int row,int column,string value)
+    internal string Compatibility { get { return workbook == null ? null : workbook.Compatibility; } }
+    internal bool NeedsCopy { get { return workbook != null && workbook.NeedsCopy; } }
+    internal WorkbookReader Workbook { get { return workbook; } }
+
+    internal string EditCell(int index,int row,int column,string value)
     {
+        if (readOnly) throw new InvalidOperationException("此文件仅供阅读。");
         if (Csv!=null) Csv.Change(row-1,column-1,value);
-        else workbook.Change(index,row,column,value);
+        else return workbook.Change(index,row,column,value);
+        return value;
     }
 
     internal void AddText(int page,double x,double y,string value)
@@ -119,6 +137,7 @@ internal sealed class Engine : IDisposable
 
     internal void Save(string path)
     {
+        if (readOnly) throw new InvalidOperationException("此文件仅供阅读。");
         string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), Guid.NewGuid().ToString("N") + Path.GetExtension(path));
         try
         {
@@ -143,6 +162,7 @@ internal sealed class Engine : IDisposable
             disposed = true;
             if (deck != null) deck.Dispose();
             if (workbook != null) workbook.Dispose();
+            if (legacyBook != null) legacyBook.Dispose();
             if (pdf != null) pdf.Dispose();
         }
     }

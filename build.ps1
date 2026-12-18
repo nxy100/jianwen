@@ -9,8 +9,9 @@ $references+= '/reference:System.Xaml.dll','/reference:System.Xml.Linq.dll',('/r
 $references+='/reference:System.Data.dll','/reference:System.Drawing.dll',"/resource:$PSScriptRoot\obj\managed.zip,managed.zip"
 $references+="/reference:PdfEngine=$PSScriptRoot\obj\PdfSharp-gdi.dll"
 $sources=@("$PSScriptRoot\WordFile.cs","$PSScriptRoot\Editor.cs","$PSScriptRoot\Engine.cs","$PSScriptRoot\Office.cs")
-$sources+="$PSScriptRoot\ContinuousPdf.cs"
-$sources+="$PSScriptRoot\CsvFile.cs"
+$sources+="$PSScriptRoot\ContinuousPdf.cs","$PSScriptRoot\WordCompatibility.cs","$PSScriptRoot\SheetFormats.cs","$PSScriptRoot\SheetObjects.cs"
+$references+="/reference:$PSScriptRoot\obj\ExcelDataReader.dll"
+$sources+="$PSScriptRoot\CsvFile.cs","$PSScriptRoot\LegacyWorkbook.cs"
 $sources+="$PSScriptRoot\PdfReader.cs","$PSScriptRoot\PdfNotes.cs","$PSScriptRoot\WorkbookEditor.cs","$PSScriptRoot\LegacyText.cs"
 $references+="/reference:$framework\System.Runtime.dll","/reference:$framework\System.Runtime.WindowsRuntime.dll"
 foreach ($namespace in 'Foundation','Data','Storage','Graphics') {

@@ -84,6 +84,7 @@
         <Button x:Name="RightCols" Style="{StaticResource Tool}" Content="后列 →"/>
         <Button x:Name="UpRows" Style="{StaticResource Tool}" Content="↑ 上页"/>
         <Button x:Name="DownRows" Style="{StaticResource Tool}" Content="下页 ↓"/>
+        <Button x:Name="SheetObjects" Visibility="Collapsed" Style="{StaticResource Tool}" Content="图片与图表"/>
         <TextBlock x:Name="Extent" VerticalAlignment="Center" Margin="10,0"/>
       </WrapPanel>
       <DataGrid x:Name="Cells" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False"
@@ -108,16 +109,24 @@
     </DockPanel>
     <Border x:Name="WordPane" Grid.Row="2" Background="#FFFDF8" BorderBrush="#D7DFEB" BorderThickness="1"
             MaxWidth="755" Margin="25,20,25,14" CornerRadius="13">
+      <DockPanel>
+      <TextBlock x:Name="PageHead" DockPanel.Dock="Top" Visibility="Collapsed" Margin="44,18,44,0" FontSize="12"
+                 Foreground="#617187" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="PageFoot" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="44,0,44,18" FontSize="12"
+                 Foreground="#617187" TextTrimming="CharacterEllipsis"/>
       <RichTextBox x:Name="Editor" Background="Transparent" BorderThickness="0" AcceptsReturn="True" AcceptsTab="False"
                    Padding="44,32,44,35"
                    SpellCheck.IsEnabled="False" SelectionBrush="#A8BED9" CaretBrush="#365A7F"
                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                    IsInactiveSelectionHighlightEnabled="True" AutomationProperties.Name="文档正文"/>
+      </DockPanel>
     </Border>
     <Border x:Name="Footer" Height="31" Grid.Row="3" Background="#F2F5FA" BorderBrush="#D7E0EC" BorderThickness="0,1,0,0">
       <DockPanel Margin="16,0">
         <Button x:Name="ReadMode" DockPanel.Dock="Right" Style="{StaticResource Tool}" FontSize="11" Padding="8,3" Margin="12,2,0,2"
                 Foreground="#365A7F" Content="阅读  Alt+S" ToolTip="纯阅读模式 · Alt+S 或 Esc 退出"/>
+        <Button x:Name="Compatibility" DockPanel.Dock="Left" Visibility="Collapsed" Style="{StaticResource Tool}"
+                FontSize="11" Padding="8,3" Margin="0,2,10,2" Foreground="#855720" Content="兼容性说明"/>
         <TextBlock x:Name="Count" DockPanel.Dock="Right" Foreground="#536580" FontSize="11" VerticalAlignment="Center"/>
         <TextBlock x:Name="Status" Foreground="#536580" FontSize="11" VerticalAlignment="Center"/>
       </DockPanel>
